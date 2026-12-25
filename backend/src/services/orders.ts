@@ -154,7 +154,19 @@ export async function createOrder(input: OrderCreateInput, userId?: string | nul
       }
       discountAmount = evaluation.discount;
       couponCode = normalized;
-      await tx.coupon.update({ where: { id: coupon!.id }, data: { usedCount: { increment: 1 } } });
+      // Claim one usage atomically: the usage-limit predicate is evaluated by the
+      // database at write time, so concurrent checkouts cannot exceed usageLimit.
+      if (coupon!.usageLimit !== null) {
+        const claimed = await tx.coupon.updateMany({
+          where: { id: coupon!.id, usedCount: { lt: prisma.coupon.fields.usageLimit } },
+          data: { usedCount: { increment: 1 } },
+        });
+        if (claimed.count !== 1) {
+          throw new AppError(400, 'This coupon has reached its usage limit.', 'COUPON_EXHAUSTED');
+        }
+      } else {
+        await tx.coupon.update({ where: { id: coupon!.id }, data: { usedCount: { increment: 1 } } });
+      }
     }
 
     const shippingFee =

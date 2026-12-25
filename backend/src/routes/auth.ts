@@ -15,6 +15,7 @@ import {
 } from '../lib/tokens';
 import { requireAuth } from '../middleware/auth';
 import { isDemoMode } from '../middleware/demoGuard';
+import { authLimiter, demoAdminLimiter } from '../middleware/rateLimit';
 
 const router = Router();
 
@@ -40,6 +41,7 @@ async function issueSession(
 
 router.post(
   '/register',
+  authLimiter,
   asyncHandler(async (req, res) => {
     const input = registerSchema.parse(req.body);
     const email = input.email.toLowerCase();
@@ -63,6 +65,7 @@ router.post(
 
 router.post(
   '/login',
+  authLimiter,
   asyncHandler(async (req, res) => {
     const input = credentialsSchema.parse(req.body);
     const user = await prisma.user.findUnique({ where: { email: input.email.toLowerCase() } });
@@ -76,6 +79,7 @@ router.post(
 
 router.post(
   '/demo-admin',
+  demoAdminLimiter,
   asyncHandler(async (_req, res) => {
     if (!isDemoMode()) {
       throw new AppError(403, 'Demo login is only available when DEMO_MODE=true.', 'DEMO_DISABLED');
@@ -102,6 +106,7 @@ router.post(
 
 router.post(
   '/refresh',
+  authLimiter,
   asyncHandler(async (req, res) => {
     const token: string | undefined = req.cookies?.[REFRESH_COOKIE] || req.body?.refreshToken;
     if (!token) throw new AppError(401, 'Refresh session missing.', 'REFRESH_MISSING');
@@ -110,16 +115,40 @@ router.post(
       where: { tokenHash: hashToken(token) },
       include: { user: true },
     });
-    if (!stored || stored.revokedAt || stored.expiresAt.getTime() <= Date.now()) {
-      if (stored && !stored.revokedAt) {
-        await prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
-      }
+    if (!stored) {
       clearRefreshCookie(res);
       throw new AppError(401, 'Refresh session has expired. Please sign in again.', 'REFRESH_EXPIRED');
     }
 
-    // Rotate refresh tokens on every use to limit replay risk.
-    await prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
+    if (stored.revokedAt) {
+      // A rotated token was replayed: assume theft and revoke every active session for this user.
+      await prisma.refreshToken.updateMany({
+        where: { userId: stored.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      clearRefreshCookie(res);
+      throw new AppError(401, 'Session is no longer valid. Please sign in again.', 'REFRESH_REUSED');
+    }
+    if (stored.expiresAt.getTime() <= Date.now()) {
+      await prisma.refreshToken.update({ where: { id: stored.id }, data: { revokedAt: new Date() } });
+      clearRefreshCookie(res);
+      throw new AppError(401, 'Refresh session has expired. Please sign in again.', 'REFRESH_EXPIRED');
+    }
+
+    // Rotate refresh tokens on every use. The conditional update makes consumption
+    // atomic, so two concurrent refreshes with the same token cannot both succeed.
+    const consumed = await prisma.refreshToken.updateMany({
+      where: { id: stored.id, revokedAt: null },
+      data: { revokedAt: new Date() },
+    });
+    if (consumed.count !== 1) {
+      await prisma.refreshToken.updateMany({
+        where: { userId: stored.userId, revokedAt: null },
+        data: { revokedAt: new Date() },
+      });
+      clearRefreshCookie(res);
+      throw new AppError(401, 'Session is no longer valid. Please sign in again.', 'REFRESH_REUSED');
+    }
     const session = await issueSession(res, stored.user);
     res.json(session);
   })

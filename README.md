@@ -3,9 +3,10 @@
 A complete bilingual (English / Arabic, LTR / RTL) commerce platform for **Smart Electronics, Mobile Accessories, Audio Gear and Smart Home Devices**.
 
 - **Storefront:** React 18 + TypeScript + Vite + React Router + Recharts
-- **Backend:** Node.js + Express + TypeScript + Prisma ORM + SQLite (PostgreSQL-ready)
-- **Auth:** JWT access tokens + rotating httpOnly refresh tokens, RBAC (`ADMIN` / `CUSTOMER`), Zod validation
+- **Backend:** Node.js + Express + TypeScript + Prisma ORM (SQLite locally, PostgreSQL on Render)
+- **Auth:** JWT access tokens + rotating httpOnly refresh tokens with reuse detection, RBAC (`ADMIN` / `CUSTOMER`), Zod validation, rate limiting on auth / checkout / tracking / coupons
 - **Demo safety:** auto-seed on first boot, one-click demo admin login, guarded destructive deletes while `DEMO_MODE=true`
+- **Deploy & CI:** one-click Render Blueprint (`render.yaml`), GitHub Actions workflow running API tests + builds
 
 ---
 
@@ -41,6 +42,7 @@ Other useful commands:
 | `npm run db:push` | Sync Prisma schema + regenerate client |
 | `npm run db:seed` | Seed only if the database is empty |
 | `npm run dev:backend` / `npm run dev:frontend` | Run one side only |
+| `npm test` | Backend API test suite (Vitest + Supertest) on a throwaway SQLite test database |
 
 > On Windows, if Prisma or Vite reports `spawn EPERM`, run the command from a normal terminal with permission for child processes (the app itself has no native build step beyond Prisma's generated client).
 
@@ -58,15 +60,32 @@ FRONTEND_ORIGIN="http://localhost:5173"
 DEMO_MODE=true
 ```
 
-Copy `backend/.env.example` for a fresh environment. Set `DEMO_MODE=false` to allow destructive deletes (products, variants removed via product edit, coupons, shipping zones). Create/update workflows always work in demo mode.
+Copy `backend/.env.example` for a fresh environment. Set `DEMO_MODE=false` to allow destructive deletes (products, variants removed via product edit, coupons, shipping zones) and disable the one-click demo admin endpoint. Create/update workflows always work in demo mode.
 
-### PostgreSQL
+When `NODE_ENV=production` the server refuses to start unless `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` are set to strong values (16+ characters) — there are no hard-coded fallbacks in production. `render.yaml` generates both automatically.
 
-1. In `backend/prisma/schema.prisma`, change `datasource db { provider = "sqlite" }` to `"postgresql"`.
-2. Point `DATABASE_URL` at your PostgreSQL instance.
-3. Run `npm --prefix backend run db:push` (or `prisma migrate deploy` in production), then `npm run db:seed`.
+### PostgreSQL & the two Prisma schemas
 
-The schema uses only portable Prisma types (strings for roles/statuses instead of native enums, JSON stored in text columns).
+- `backend/prisma/schema.sqlite.prisma` — local development and tests (SQLite, `dev.db` / `test.db`). Used automatically by `npm run dev`, `npm run setup`, the `db:*` scripts and `npm test`.
+- `backend/prisma/schema.prisma` — production (PostgreSQL). Used by `build:prod` and `db:deploy`, which `render.yaml` runs.
+
+The models in both files are identical — keep them in sync whenever you change the data model. Local commands and the SQLite preview flow are unchanged.
+
+### Deploy on Render (Blueprint)
+
+1. Push the repository to GitHub.
+2. Render Dashboard → **New → Blueprint** → pick this repository. Render reads `render.yaml` and creates:
+   - the `helidata-tech` web service (Node, free plan, Frankfurt) with the production build, PostgreSQL schema push, seed and a `/api/health` health check;
+   - the `helidata-db` PostgreSQL database wired into `DATABASE_URL`;
+   - generated `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values.
+3. Wait for the first deploy, then open `https://<service-name>.onrender.com` — the API and storefront are served from the same origin (`npm start` serves `frontend/dist`), and that origin is allowed automatically through Render's `RENDER_EXTERNAL_URL`.
+4. If you attach a custom domain or a separate frontend origin, add it to `FRONTEND_ORIGIN` (comma-separated).
+
+Notes:
+- **`DEMO_MODE=true`** in `render.yaml` lets visitors use “Enter demo admin dashboard” and edit non-destructively while deletes stay locked (the seeded admin credentials in this README also let anyone log in as admin, so do not rely on `DEMO_MODE=false` alone for a public demo). For a real store set it to `false` and change the seeded admin password.
+- Render's free PostgreSQL plan is time-limited; if it expires, create a free Neon/Supabase PostgreSQL database and paste its connection string into `DATABASE_URL` on Render — nothing else changes.
+- Free web services sleep after a period of inactivity, so the first request can take a while.
+- Manual alternative without Blueprint: Web Service with build command `npm ci --include=dev && npm --prefix backend ci --include=dev && npm --prefix frontend ci --include=dev && npm --prefix backend run build:prod && npm --prefix frontend run build && npm --prefix backend run db:deploy`, start command `npm start`, plus the environment variables above (`NODE_ENV=production`, `DATABASE_URL`, both JWT secrets, `DEMO_MODE`).
 
 ---
 
@@ -77,7 +96,7 @@ The schema uses only portable Prisma types (strings for roles/statuses instead o
 | Merchant admin | `admin@helidata.tech` | `Admin123!` | Or use **“Enter demo admin dashboard”** on `/admin/login` — no password needed when `DEMO_MODE=true` |
 | Customer | `demo@helidata.tech` | `Demo1234!` | Has sample orders in “My account” |
 
-Sample order numbers for order tracking: `HD-1001` (New), `HD-1003` (Processing), `HD-1005` (Shipped), `HD-1007` (Delivered), `HD-1010` (Cancelled). The tracking page also shows one-click demo order chips.
+Sample order numbers for order tracking: `HD-1001` (New), `HD-1003` (Processing), `HD-1005` (Shipped), `HD-1007` (Delivered), `HD-1010` (Cancelled). Tracking requires the email or phone used on the order — the demo chips fill both fields automatically (fake seeded contacts), or verify manually with `HD-1005` + `mariam.fathy@example.com`.
 
 Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over $120, max $40). Expired sample: `AUDIO20`. Paused sample: `FLAT10`.
 
@@ -92,7 +111,7 @@ Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over 
 - **Product `/product/:slug`** — image gallery, badge row, warranty badge, dynamic technical specs table, and an interactive color/configuration selector. Selecting a variant updates **price, compare-at price, SKU, stock status and quantity limit live**.
 - **Cart drawer** — slide-over from either side (mirrors in RTL), quantity steppers clamped to each variant's real stock, persisted in `localStorage`, live subtotal.
 - **Checkout `/checkout`** — contact + address, city selection with dynamic shipping fee / free-shipping threshold / ETA, server-validated coupons, three payment methods (Cash on Delivery, Bank Transfer, InstaPay with required reference). Orders are created inside a Prisma transaction that re-checks and atomically decrements variant stock with a conditional `updateMany` (`stock >= quantity`), records status history, increments coupon usage and logs activity. Out-of-stock/coupon conflicts return clear errors.
-- **Order tracking `/track?order=HD-1005`** — public lookup by order number, four-step status timeline (New → Processing → Shipped → Delivered or Cancelled), full history with notes/timestamps, items, totals and delivery details. Updates made in the admin panel are visible immediately.
+- **Order tracking `/track?order=HD-1005`** — lookup by order number plus the email or phone used on the order, four-step status timeline (New → Processing → Shipped → Delivered or Cancelled), full history with notes/timestamps, items, totals and delivery details. A wrong contact and an unknown order return the same generic 404 (no order-number enumeration), and after checkout the contact is carried over automatically. Demo chips auto-fill both fields for synthetic seeded orders; `/api/orders/demo` never exposes real customer orders or personal data. Updates made in the admin panel are visible immediately.
 - **Account `/login`, `/account`** — customer register/login with JWT + refresh session cookies, demo customer shortcut, order history.
 - **Bilingual & themes** — complete English/Arabic dictionary, `dir="rtl"` mirroring, Arabic typography (`IBM Plex Sans Arabic`), light/dark toggle persisted locally.
 
@@ -120,22 +139,28 @@ Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over 
 .
 ├─ backend/
 │  ├─ prisma/
-│  │  ├─ schema.prisma        # SQLite/PostgreSQL-ready data model
+│  │  ├─ schema.prisma        # PostgreSQL schema (production on Render)
+│  │  ├─ schema.sqlite.prisma # SQLite schema (local dev + tests)
 │  │  └─ seed.ts              # CLI seed entry
+│  ├─ tests/                  # Vitest + Supertest API tests (auth, tracking, orders, admin, rate limits)
+│  ├─ vitest.config.mts
 │  └─ src/
-│     ├─ index.ts             # Express bootstrap, CORS, static SPA, error handling, auto-seed
+│     ├─ index.ts             # Server bootstrap: secret validation, auto-seed, listen, graceful shutdown
+│     ├─ app.ts               # Express app: CORS allow-list, helmet, routes, static SPA, error handler
 │     ├─ seed.ts              # Idempotent demo data generator
 │     ├─ seed-data.ts         # 5 categories + 16 bilingual products / 47 variants
 │     ├─ lib/                 # prisma client, HTTP errors, JWT + refresh helpers
-│     ├─ middleware/          # optionalAuth / requireAuth / requireAdmin, demo guard
+│     ├─ middleware/          # optionalAuth / requireAuth / requireAdmin, demo guard, rate limiters
 │     ├─ routes/
-│     │  ├─ auth.ts           # register, login, demo-admin, refresh rotation, logout, me
-│     │  ├─ public.ts         # config, catalog, zones, coupon validation, orders, tracking
+│     │  ├─ auth.ts           # register, login, demo-admin, refresh rotation + reuse detection, logout, me
+│     │  ├─ public.ts         # config, catalog, zones, coupon validation, verified order tracking, orders
 │     │  └─ admin/            # analytics, products, orders, coupons, shipping
 │     └─ services/
 │        ├─ catalog.ts        # product serialization + coupon evaluation
 │        ├─ orders.ts         # transactional order create + status transitions
 │        └─ analytics.ts      # dashboard aggregation, funnels, KPIs, ring mix
+├─ .github/workflows/ci.yml   # API tests + schema validation + production builds on push/PR
+├─ render.yaml                # Render Blueprint: web service + PostgreSQL + generated secrets
 └─ frontend/
    └─ src/
       ├─ pages/               # Home, Shop, ProductDetail, Checkout, TrackOrder, Login, Account
@@ -152,14 +177,26 @@ Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over 
 | Area | Endpoints |
 | --- | --- |
 | Auth | `POST /api/auth/register`, `/login`, `/demo-admin`, `/refresh`, `/logout`; `GET /api/auth/me` |
-| Storefront | `GET /api/config`, `/categories`, `/products`, `/products/meta`, `/products/:slug`, `/shipping-zones`; `POST /api/coupons/validate`, `/orders`; `GET /api/orders/track/:orderNumber`, `/orders/demo`; `GET /api/orders/my` (auth) |
+| Storefront | `GET /api/config`, `/categories`, `/products`, `/products/meta`, `/products/:slug`, `/shipping-zones`; `POST /api/coupons/validate`, `/orders`; `GET /api/orders/track/:orderNumber?contact=<email-or-phone>`, `/orders/demo` (synthetic seeded orders only); `GET /api/orders/my` (auth) |
 | Admin analytics | `GET /api/admin/analytics/stats?days=7|30|90`; `PATCH /api/admin/analytics/anomalies/:id`, `/suggestions/:id` |
 | Admin products | `GET/POST /api/admin/products`; `PUT/DELETE /api/admin/products/:id`; `POST /api/admin/products/variants/:id/restock` |
 | Admin orders | `GET /api/admin/orders`; `GET /api/admin/orders/:id`; `PATCH /api/admin/orders/:id/status` |
 | Admin coupons | `GET/POST /api/admin/coupons`; `PATCH/DELETE /api/admin/coupons/:id` |
 | Admin shipping | `GET/POST /api/admin/shipping-zones`; `PATCH/DELETE /api/admin/shipping-zones/:id` |
 
-Admin routes require a valid access token whose role is `ADMIN`. Access tokens are short-lived; the refresh cookie is rotated on every refresh and revoked on logout. In production set `NODE_ENV=production` so refresh cookies are `Secure`.
+Admin routes require a valid access token whose role is `ADMIN`. Access tokens are short-lived; the refresh cookie is rotated atomically on every refresh, replaying an already-used token revokes every active session for that user, and logout revokes the token. In production set `NODE_ENV=production` so refresh cookies are `Secure`.
+
+Rate limits (per IP, JSON `429 RATE_LIMITED` when exceeded): 20 auth requests / 15 min (login, register, refresh), 10 demo-admin / 15 min, 20 checkouts / 10 min, 30 coupon validations / 10 min, 25 tracking lookups / 10 min. Tests run with limiters skipped unless `RATE_LIMIT_DISABLED=false`.
+
+### Tests & CI
+
+```bash
+npm test          # Vitest + Supertest API suite (~15s)
+```
+
+- Runs against a throwaway `backend/prisma/test.db` (pushed from `schema.sqlite.prisma` and seeded automatically) — your local `dev.db` is never touched.
+- 25 tests in 5 files: auth (registration, validation errors, refresh rotation + replay detection, logout, demo-admin guard), tracking (contact verification, identical 404s, no PII in demo chips), catalog / coupons / checkout (atomic stock decrement, oversell rollback, coupon usage-limits, zone validation), admin (401/403 RBAC, analytics, delete guard, cancel/reopen stock restoration), rate limiting (429 responses for login and tracking).
+- `.github/workflows/ci.yml` runs the tests, validates the PostgreSQL Prisma schema and builds backend + frontend on every push to `main` and every pull request.
 
 ## Demo dataset (auto-seeded when the DB is empty)
 
@@ -175,14 +212,24 @@ Admin routes require a valid access token whose role is `ADMIN`. Access tokens a
 
 ## Verification checklist
 
-- `npm run build` — TypeScript + Vite production build succeeds.
-- API: catalog filters, coupon validation, demo admin login, stats aggregation, order tracking, order creation (stock decrement), status updates and demo delete guard.
-- UI (see `qa/` screenshots from the QA pass): storefront home/shop/product/cart/checkout/tracking, admin login/dashboard/products/orders/coupons/shipping, Arabic RTL, dark mode, mobile layouts.
+- `npm test` — 25 API tests pass (Vitest + Supertest).
+- `npm run build` — backend TypeScript compile + frontend TypeScript + Vite production build succeed.
+- `npm --prefix backend run build:prod` — PostgreSQL Prisma client generation + compile used by Render.
+- API smoke checks: catalog, coupon validation, demo admin login, stats aggregation, verified order tracking, order creation (atomic stock decrement), status updates and demo delete guard; rate-limit headers present.
+- UI screenshots live in the local, git-ignored `qa/` folder: storefront home/shop/product, admin login/dashboard/products/orders/coupons/shipping, Arabic RTL. (Move selected shots into a tracked `docs/screenshots/` folder if you want them embedded in the README.)
 
 ## Security notes / next steps for real production
 
-- Replace demo JWT secrets, enforce HTTPS, set secure cookie settings and rotate secrets.
-- Add rate limiting / bot protection on auth, coupon and order endpoints.
-- Connect a real payment provider for InstaPay / cards; current methods record instructions and references only.
-- Add image upload/storage rather than URL fields if you need merchant-uploaded media.
-- For a multi-instance deployment, move refresh-token revocation/rate limits to shared storage (PostgreSQL/Redis is already compatible with the model).
+Implemented:
+- Order tracking requires the email or phone used on the order; wrong contacts and unknown orders return one generic 404, and `/api/orders/demo` only exposes synthetic seeded orders (no customer PII).
+- Rate limiting on auth, demo-admin, checkout, coupon validation and tracking endpoints.
+- Refresh tokens rotate atomically; replaying a used token revokes every session for that user, and the frontend shares a single in-flight refresh across concurrent 401s.
+- Production refuses to start without strong JWT secrets; CORS trusts only configured origins (`localhost` is development-only) and Render's `RENDER_EXTERNAL_URL`.
+- Coupon usage limits are claimed atomically inside the checkout transaction.
+
+Still recommended for a real store:
+- Connect a real payment provider (Stripe / Paymob) with webhooks; current methods record instructions and references only.
+- Move the access token out of `localStorage` (in-memory + refresh cookie) for stronger XSS resistance.
+- For multi-instance deployments, move refresh-token revocation and rate-limit state to shared storage (PostgreSQL/Redis).
+- Add image upload/storage (S3/Cloudinary), transactional email and password reset.
+- Switch from `prisma db push` to versioned `prisma migrate` files once the schema is stable.

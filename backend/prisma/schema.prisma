@@ -2,12 +2,11 @@ generator client {
   provider = "prisma-client-js"
 }
 
-// Local development uses SQLite. To switch to PostgreSQL in production:
-// 1. Change provider below from "sqlite" to "postgresql"
-// 2. Update DATABASE_URL in .env to your PostgreSQL connection string
-// 3. Run `npx prisma migrate deploy` (or `npx prisma db push`)
+// Production (Render / PostgreSQL) schema. Used by `npm run build` and `db:deploy`.
+// Local development and tests use `schema.sqlite.prisma` (SQLite) instead.
+// IMPORTANT: keep the models in both files identical.
 datasource db {
-  provider = "sqlite"
+  provider = "postgresql"
   url      = env("DATABASE_URL")
 }
 

@@ -41,9 +41,9 @@ const FLOW: OrderStatus[] = ['NEW', 'PROCESSING', 'SHIPPED', 'DELIVERED'];
 interface DemoOrder {
   orderNumber: string;
   status: OrderStatus;
-  customerName: string;
   city: string;
   createdAt: string;
+  demoContact: string;
 }
 
 export default function TrackOrder() {
@@ -58,6 +58,9 @@ export default function TrackOrder() {
   const [failed, setFailed] = useState(false);
   const [demoOrders, setDemoOrders] = useState<DemoOrder[]>([]);
   const [input, setInput] = useState(orderParam);
+  const stateContact = ((location.state as { contact?: string } | null)?.contact ?? '').trim();
+  const [contactInput, setContactInput] = useState(stateContact);
+  const [contact, setContact] = useState(stateContact);
   const [reloadToken, setReloadToken] = useState(0);
 
   useEffect(() => {
@@ -72,7 +75,7 @@ export default function TrackOrder() {
   }, []);
 
   useEffect(() => {
-    if (!orderParam) {
+    if (!orderParam || !contact) {
       setOrder(null);
       setNotFound(false);
       setFailed(false);
@@ -83,15 +86,16 @@ export default function TrackOrder() {
     setLoading(true);
     setNotFound(false);
     setFailed(false);
+    const params = new URLSearchParams({ contact });
     api
-      .get<{ order: Order }>(`/orders/track/${encodeURIComponent(orderParam.toUpperCase())}`)
+      .get<{ order: Order }>(`/orders/track/${encodeURIComponent(orderParam.toUpperCase())}?${params.toString()}`)
       .then((res) => {
         if (active) setOrder(res.order);
       })
       .catch((error: unknown) => {
         if (!active) return;
         setOrder(null);
-        if (error instanceof ApiError && error.status === 404) setNotFound(true);
+        if (error instanceof ApiError && (error.status === 404 || error.status === 400)) setNotFound(true);
         else setFailed(true);
       })
       .finally(() => {
@@ -100,22 +104,31 @@ export default function TrackOrder() {
     return () => {
       active = false;
     };
-  }, [orderParam, reloadToken]);
+  }, [orderParam, contact, reloadToken]);
 
   const handleSubmit = (event: FormEvent) => {
     event.preventDefault();
     const value = input.trim().toUpperCase();
-    if (!value) return;
-    if (value === orderParam.toUpperCase()) {
+    const contactValue = contactInput.trim();
+    if (!value || !contactValue) return;
+    const sameOrder = value === orderParam.toUpperCase();
+    setContact(contactValue);
+    if (sameOrder && contactValue === contact) {
       setReloadToken((token) => token + 1);
-    } else {
+    } else if (!sameOrder) {
       setSearchParams({ order: value }, { replace: true });
     }
   };
 
-  const pickDemo = (orderNumber: string) => {
+  const pickDemo = (orderNumber: string, demoContact: string) => {
     setInput(orderNumber);
-    setSearchParams({ order: orderNumber }, { replace: true });
+    setContactInput(demoContact);
+    setContact(demoContact);
+    if (orderParam.toUpperCase() === orderNumber.toUpperCase()) {
+      setReloadToken((token) => token + 1);
+    } else {
+      setSearchParams({ order: orderNumber }, { replace: true });
+    }
   };
 
   const meta = order ? STATUS_META[order.status] : null;
@@ -177,11 +190,30 @@ export default function TrackOrder() {
                 />
               </div>
             </label>
-            <button type="submit" className="btn btn-primary btn-lg" disabled={loading || !input.trim()}>
+            <label className="field grow">
+              <span className="field-label">{t('trackContactLabel')}</span>
+              <div className="track-input-wrap">
+                <Mail size={18} />
+                <input
+                  type="text"
+                  value={contactInput}
+                  onChange={(event) => setContactInput(event.target.value)}
+                  placeholder={t('trackContactPlaceholder')}
+                  autoComplete="on"
+                  spellCheck={false}
+                />
+              </div>
+            </label>
+            <button
+              type="submit"
+              className="btn btn-primary btn-lg"
+              disabled={loading || !input.trim() || !contactInput.trim()}
+            >
               {loading ? <Loader2 size={18} className="spin" /> : <PackageSearch size={18} />}
               {loading ? t('trackTracking') : t('trackButton')}
             </button>
           </form>
+          <p className="track-contact-hint">{t('trackContactHint')}</p>
 
           {demoOrders.length > 0 && (
             <div className="demo-orders">
@@ -192,7 +224,8 @@ export default function TrackOrder() {
                     key={demo.orderNumber}
                     type="button"
                     className={cn('demo-chip', order?.orderNumber === demo.orderNumber && 'is-active')}
-                    onClick={() => pickDemo(demo.orderNumber)}
+                    onClick={() => pickDemo(demo.orderNumber, demo.demoContact)}
+                    title={demo.demoContact}
                   >
                     <bdi>{demo.orderNumber}</bdi>
                     <small className={`status-dot-text tone-${STATUS_META[demo.status].tone}`}>
@@ -205,7 +238,7 @@ export default function TrackOrder() {
           )}
         </div>
 
-        {!orderParam && !loading && (
+        {!order && !loading && !notFound && !failed && (
           <div className="track-empty panel">
             <span className="empty-orb">
               <Truck size={30} />
@@ -241,7 +274,11 @@ export default function TrackOrder() {
             <h2>{t('trackNotFound')}</h2>
             <p>{t('trackNotFoundText')}</p>
             {demoOrders[0] && (
-              <button type="button" className="btn btn-primary" onClick={() => pickDemo(demoOrders[0].orderNumber)}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => pickDemo(demoOrders[0].orderNumber, demoOrders[0].demoContact)}
+              >
                 {t('trackDemoOrders')} · {demoOrders[0].orderNumber}
               </button>
             )}

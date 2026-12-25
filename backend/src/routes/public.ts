@@ -13,6 +13,7 @@ import {
 import { createOrder, decorateOrder, orderCreateSchema, orderInclude } from '../services/orders';
 import { optionalAuth, requireAuth } from '../middleware/auth';
 import { isDemoMode } from '../middleware/demoGuard';
+import { couponLimiter, orderLimiter, trackLimiter } from '../middleware/rateLimit';
 
 const router = Router();
 
@@ -171,6 +172,7 @@ const couponValidateSchema = z.object({
 
 router.post(
   '/coupons/validate',
+  couponLimiter,
   asyncHandler(async (req, res) => {
     const input = couponValidateSchema.parse(req.body);
     const coupon = await prisma.coupon.findUnique({ where: { code: input.code.toUpperCase() } });
@@ -188,6 +190,7 @@ router.post(
 
 router.post(
   '/orders',
+  orderLimiter,
   optionalAuth,
   asyncHandler(async (req, res) => {
     const input = orderCreateSchema.parse(req.body);
@@ -196,27 +199,68 @@ router.post(
   })
 );
 
+// Synthetic seeded demo orders only (never real customer orders), together with
+// the fake email needed to verify tracking on the public demo.
+const DEMO_ORDER_CONTACTS: Record<string, string> = {
+  'HD-1001': 'demo@helidata.tech',
+  'HD-1002': 'sara.elmasry@example.com',
+  'HD-1003': 'nour.adel@example.com',
+  'HD-1004': 'faisal.harbi@example.com',
+  'HD-1005': 'mariam.fathy@example.com',
+  'HD-1006': 'layla.q@example.com',
+  'HD-1007': 'karim.mostafa@example.com',
+  'HD-1008': 'hana.saleh@example.com',
+  'HD-1009': 'yousef.otaibi@example.com',
+  'HD-1010': 'salma.nabil@example.com',
+  'HD-1011': 'tarek.zaki@example.com',
+};
+
+const digitsOnly = (value: string) => value.replace(/\D/g, '');
+
+function contactMatchesOrder(contact: string, order: { customerEmail: string; customerPhone: string }): boolean {
+  const normalized = contact.trim().toLowerCase();
+  if (!normalized) return false;
+  if (normalized === order.customerEmail.trim().toLowerCase()) return true;
+  // Also accept the phone number (matched on the last 8 digits so local formats work).
+  const given = digitsOnly(normalized);
+  const onOrder = digitsOnly(order.customerPhone);
+  return given.length >= 8 && onOrder.length >= 8 && given.slice(-8) === onOrder.slice(-8);
+}
+
 router.get(
   '/orders/demo',
   asyncHandler(async (_req, res) => {
     const orders = await prisma.order.findMany({
+      where: { orderNumber: { in: Object.keys(DEMO_ORDER_CONTACTS) } },
       orderBy: { createdAt: 'desc' },
       take: 5,
-      select: { orderNumber: true, status: true, customerName: true, city: true, createdAt: true },
+      select: { orderNumber: true, status: true, city: true, createdAt: true },
     });
-    res.json({ items: orders });
+    res.json({
+      items: orders.map((order) => ({ ...order, demoContact: DEMO_ORDER_CONTACTS[order.orderNumber] })),
+    });
   })
 );
 
+const trackQuerySchema = z.object({
+  contact: z.string().trim().min(3, 'Enter the email or phone used on this order.').max(120),
+});
+
 router.get(
   '/orders/track/:orderNumber',
+  trackLimiter,
   asyncHandler(async (req, res) => {
     const number = req.params.orderNumber.trim().toUpperCase();
+    const query = trackQuerySchema.parse(req.query);
     const order = await prisma.order.findUnique({
       where: { orderNumber: number },
       include: orderInclude,
     });
-    if (!order) throw new AppError(404, 'No order was found with that order number.', 'ORDER_NOT_FOUND');
+    // The same 404 is returned for a wrong order number and a wrong contact so that
+    // order numbers (and the personal data behind them) cannot be enumerated.
+    if (!order || !contactMatchesOrder(query.contact, order)) {
+      throw new AppError(404, 'No order was found with that number and contact details.', 'ORDER_NOT_FOUND');
+    }
     const decorated = decorateOrder(order);
     res.json({
       order: {

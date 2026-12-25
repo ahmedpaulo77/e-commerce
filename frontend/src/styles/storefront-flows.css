@@ -596,6 +596,13 @@
   background: var(--surface-solid);
   transition: border-color 0.18s ease, box-shadow 0.18s ease;
 }
+.track-contact-hint {
+  margin: -6px 0 0;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--muted);
+  line-height: 1.5;
+}
 .track-input-wrap:focus-within {
   border-color: var(--cobalt);
   box-shadow: 0 0 0 3px var(--cobalt-soft);

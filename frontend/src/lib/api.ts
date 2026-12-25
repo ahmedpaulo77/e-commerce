@@ -46,7 +46,9 @@ export function applySession(session: AuthSession | null): void {
   emitSession(session);
 }
 
-export async function tryRefreshSession(): Promise<AuthSession | null> {
+let refreshInFlight: Promise<AuthSession | null> | null = null;
+
+async function performRefresh(): Promise<AuthSession | null> {
   try {
     const res = await fetch('/api/auth/refresh', {
       method: 'POST',
@@ -64,6 +66,17 @@ export async function tryRefreshSession(): Promise<AuthSession | null> {
     applySession(null);
     return null;
   }
+}
+
+// Refresh tokens rotate on every use, so concurrent 401s must share one refresh
+// call instead of racing each other (which the server treats as token reuse).
+export function tryRefreshSession(): Promise<AuthSession | null> {
+  if (!refreshInFlight) {
+    refreshInFlight = performRefresh().finally(() => {
+      refreshInFlight = null;
+    });
+  }
+  return refreshInFlight;
 }
 
 interface RequestOptions {

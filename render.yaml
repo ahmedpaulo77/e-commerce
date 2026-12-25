@@ -1,0 +1,50 @@
+# Render Blueprint — https://render.com/docs/blueprint-spec
+# One-time setup: Render Dashboard → New → Blueprint → pick this repository.
+# Render then creates the web service + PostgreSQL database and deploys automatically.
+services:
+  - type: web
+    name: helidata-tech
+    runtime: node
+    plan: free
+    region: frankfurt
+    branch: main
+    autoDeploy: true
+    healthCheckPath: /api/health
+    # --include=dev keeps TypeScript / Vite / Prisma CLI / tsx available even
+    # when NODE_ENV=production. db:deploy syncs the schema and seeds an empty DB.
+    buildCommand: >-
+      npm ci --include=dev &&
+      npm --prefix backend ci --include=dev &&
+      npm --prefix frontend ci --include=dev &&
+      npm --prefix backend run build:prod &&
+      npm --prefix frontend run build &&
+      npm --prefix backend run db:deploy
+    startCommand: npm start
+    envVars:
+      - key: NODE_VERSION
+        value: 22.12.0
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: helidata-db
+          property: connectionString
+      - key: JWT_ACCESS_SECRET
+        generateValue: true
+      - key: JWT_REFRESH_SECRET
+        generateValue: true
+      # true = one-click demo admin works for visitors + destructive deletes stay locked.
+      # Set to false only for a real store (this also disables /api/auth/demo-admin).
+      - key: DEMO_MODE
+        value: "true"
+      # Same-origin production requests are already allowed through RENDER_EXTERNAL_URL.
+      # Uncomment this only if you attach a custom domain or a separate frontend origin.
+      # - key: FRONTEND_ORIGIN
+      #   value: https://your-custom-domain.com
+
+databases:
+  - name: helidata-db
+    plan: free
+    region: frankfurt
+    databaseName: helidata
+    user: helidata

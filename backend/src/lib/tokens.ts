@@ -22,8 +22,37 @@ export interface SafeUser {
   createdAt: Date;
 }
 
-const accessSecret = () => process.env.JWT_ACCESS_SECRET || 'helidata-dev-access-secret';
-const refreshSecret = () => process.env.JWT_REFRESH_SECRET || 'helidata-dev-refresh-secret';
+const DEV_ACCESS_SECRET = 'helidata-dev-access-secret';
+const DEV_REFRESH_SECRET = 'helidata-dev-refresh-secret';
+
+// Production never falls back to a hard-coded secret: missing/short values fail loudly.
+function readSecret(name: 'JWT_ACCESS_SECRET' | 'JWT_REFRESH_SECRET', devFallback: string): string {
+  const value = process.env[name]?.trim();
+  if (value && value.length >= 16) return value;
+  if (process.env.NODE_ENV === 'production') {
+    throw new Error(`${name} must be set to a strong value (at least 16 characters) in production.`);
+  }
+  return devFallback;
+}
+
+const accessSecret = () => readSecret('JWT_ACCESS_SECRET', DEV_ACCESS_SECRET);
+const refreshSecret = () => readSecret('JWT_REFRESH_SECRET', DEV_REFRESH_SECRET);
+
+/** Called once at boot: validates production secrets, warns about weak dev fallbacks. */
+export function assertProductionSecrets(): void {
+  if (process.env.NODE_ENV === 'production') {
+    accessSecret();
+    refreshSecret();
+    return;
+  }
+  for (const name of ['JWT_ACCESS_SECRET', 'JWT_REFRESH_SECRET'] as const) {
+    const value = process.env[name]?.trim();
+    if (!value || value.length < 16) {
+      console.warn(`[auth] ${name} is missing or shorter than 16 characters — using an insecure development fallback.`);
+    }
+  }
+}
+
 const accessTtl = () => (process.env.ACCESS_TOKEN_TTL || '15m') as SignOptions['expiresIn'];
 const refreshDays = () => Math.max(1, Number(process.env.REFRESH_TOKEN_TTL_DAYS || 7));
 

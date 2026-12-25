@@ -213,7 +213,7 @@ export default function Checkout() {
       toast.success(t('checkoutSuccess'));
       navigate(`/track?order=${encodeURIComponent(res.order.orderNumber)}`, {
         replace: true,
-        state: { justPlaced: true },
+        state: { justPlaced: true, contact: form.customerEmail.trim() },
       });
     } catch (error) {
       if (error instanceof ApiError) {
