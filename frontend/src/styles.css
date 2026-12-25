@@ -1,0 +1,43 @@
+@import './styles/tokens.css';
+@import './styles/storefront-base.css';
+@import './styles/storefront-flows.css';
+@import './styles/admin-shell.css';
+@import './styles/admin-dashboard.css';
+@import './styles/admin-crud.css';
+
+@media print {
+  body {
+    background: #fff !important;
+  }
+  .admin-rail,
+  .admin-topbar,
+  .admin-footer,
+  .admin-head-actions,
+  .kpi-strip-head,
+  .site-header,
+  .site-footer,
+  .cart-drawer,
+  .drawer-backdrop,
+  .toast-stack {
+    display: none !important;
+  }
+  .admin-main {
+    margin: 0 !important;
+    padding: 0 !important;
+  }
+  .admin-content {
+    max-width: none !important;
+    padding: 0 !important;
+  }
+  .glass-card,
+  .panel {
+    box-shadow: none !important;
+    background: #fff !important;
+    border-color: #d7deea !important;
+    backdrop-filter: none !important;
+    break-inside: avoid;
+  }
+  .admin-dashboard {
+    gap: 12px !important;
+  }
+}
