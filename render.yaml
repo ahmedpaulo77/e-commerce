@@ -1,6 +1,8 @@
 # Render Blueprint — https://render.com/docs/blueprint-spec
 # One-time setup: Render Dashboard → New → Blueprint → pick this repository.
-# Render then creates the web service + PostgreSQL database and deploys automatically.
+# Render creates the web service and deploys automatically.
+# PostgreSQL is hosted on Neon: during Blueprint creation/sync Render prompts for
+# DATABASE_URL — paste the Neon Direct connection string (postgresql://...sslmode=require).
 services:
   - type: web
     name: helidata-tech
@@ -25,10 +27,11 @@ services:
         value: 22.12.0
       - key: NODE_ENV
         value: production
+      # Neon connection string (Direct connection, not the -pooler host).
+      # sync: false makes Render prompt for the value on Blueprint creation/sync
+      # instead of storing it in this repo.
       - key: DATABASE_URL
-        fromDatabase:
-          name: helidata-db
-          property: connectionString
+        sync: false
       - key: JWT_ACCESS_SECRET
         generateValue: true
       - key: JWT_REFRESH_SECRET
@@ -41,10 +44,3 @@ services:
       # Uncomment this only if you attach a custom domain or a separate frontend origin.
       # - key: FRONTEND_ORIGIN
       #   value: https://your-custom-domain.com
-
-databases:
-  - name: helidata-db
-    plan: free
-    region: frankfurt
-    databaseName: helidata
-    user: helidata

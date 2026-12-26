@@ -3,7 +3,7 @@
 A complete bilingual (English / Arabic, LTR / RTL) commerce platform for **Smart Electronics, Mobile Accessories, Audio Gear and Smart Home Devices**.
 
 - **Storefront:** React 18 + TypeScript + Vite + React Router + Recharts
-- **Backend:** Node.js + Express + TypeScript + Prisma ORM (SQLite locally, PostgreSQL on Render)
+- **Backend:** Node.js + Express + TypeScript + Prisma ORM (SQLite locally, PostgreSQL on Neon in production)
 - **Auth:** JWT access tokens + rotating httpOnly refresh tokens with reuse detection, RBAC (`ADMIN` / `CUSTOMER`), Zod validation, rate limiting on auth / checkout / tracking / coupons
 - **Demo safety:** auto-seed on first boot, one-click demo admin login, guarded destructive deletes while `DEMO_MODE=true`
 - **Deploy & CI:** one-click Render Blueprint (`render.yaml`), GitHub Actions workflow running API tests + builds
@@ -74,16 +74,14 @@ The models in both files are identical — keep them in sync whenever you change
 ### Deploy on Render (Blueprint)
 
 1. Push the repository to GitHub.
-2. Render Dashboard → **New → Blueprint** → pick this repository. Render reads `render.yaml` and creates:
-   - the `helidata-tech` web service (Node, free plan, Frankfurt) with the production build, PostgreSQL schema push, seed and a `/api/health` health check;
-   - the `helidata-db` PostgreSQL database wired into `DATABASE_URL`;
-   - generated `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values.
-3. Wait for the first deploy, then open `https://<service-name>.onrender.com` — the API and storefront are served from the same origin (`npm start` serves `frontend/dist`), and that origin is allowed automatically through Render's `RENDER_EXTERNAL_URL`.
-4. If you attach a custom domain or a separate frontend origin, add it to `FRONTEND_ORIGIN` (comma-separated).
+2. Create a free PostgreSQL project on [Neon](https://console.neon.tech) (region close to Frankfurt, e.g. AWS `eu-central-1`) and copy the **Direct connection** string (not the `-pooler` one, `sslmode=require`).
+3. Render Dashboard → **New → Blueprint** → pick this repository. Render reads `render.yaml` and creates the `helidata-tech` web service (Node, free plan, Frankfurt) with the production build, PostgreSQL schema push, seed and a `/api/health` health check, plus generated `JWT_ACCESS_SECRET` and `JWT_REFRESH_SECRET` values. When prompted for `DATABASE_URL` (`sync: false`), paste the Neon Direct connection string.
+4. Wait for the first deploy, then open `https://<service-name>.onrender.com` — the API and storefront are served from the same origin (`npm start` serves `frontend/dist`), and that origin is allowed automatically through Render's `RENDER_EXTERNAL_URL`.
+5. If you attach a custom domain or a separate frontend origin, add it to `FRONTEND_ORIGIN` (comma-separated).
 
 Notes:
 - **`DEMO_MODE=true`** in `render.yaml` lets visitors use “Enter demo admin dashboard” and edit non-destructively while deletes stay locked (the seeded admin credentials in this README also let anyone log in as admin, so do not rely on `DEMO_MODE=false` alone for a public demo). For a real store set it to `false` and change the seeded admin password.
-- Render's free PostgreSQL plan is time-limited; if it expires, create a free Neon/Supabase PostgreSQL database and paste its connection string into `DATABASE_URL` on Render — nothing else changes.
+- `DATABASE_URL` is stored only in Render's dashboard (the Blueprint uses `sync: false`), never committed to the repo. Neon's free tier suspends the compute when idle and wakes it on the next connection; `db:deploy` runs `prisma db push` + seed on every deploy, so an empty database is populated automatically.
 - Free web services sleep after a period of inactivity, so the first request can take a while.
 - Manual alternative without Blueprint: Web Service with build command `npm ci --include=dev && npm --prefix backend ci --include=dev && npm --prefix frontend ci --include=dev && npm --prefix backend run build:prod && npm --prefix frontend run build && npm --prefix backend run db:deploy`, start command `npm start`, plus the environment variables above (`NODE_ENV=production`, `DATABASE_URL`, both JWT secrets, `DEMO_MODE`).
 
@@ -160,7 +158,7 @@ Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over 
 │        ├─ orders.ts         # transactional order create + status transitions
 │        └─ analytics.ts      # dashboard aggregation, funnels, KPIs, ring mix
 ├─ .github/workflows/ci.yml   # API tests + schema validation + production builds on push/PR
-├─ render.yaml                # Render Blueprint: web service + PostgreSQL + generated secrets
+├─ render.yaml                # Render Blueprint: web service + generated secrets
 └─ frontend/
    └─ src/
       ├─ pages/               # Home, Shop, ProductDetail, Checkout, TrackOrder, Login, Account
