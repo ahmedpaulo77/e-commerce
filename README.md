@@ -8,6 +8,14 @@ A complete bilingual (English / Arabic, LTR / RTL) commerce platform for **Smart
 - **Demo safety:** auto-seed on first boot, one-click demo admin login, guarded destructive deletes while `DEMO_MODE=true`
 - **Deploy & CI:** one-click Render Blueprint (`render.yaml`), GitHub Actions workflow running API tests + builds
 
+### 🔗 Live demo: [helidata-tech.onrender.com](https://helidata-tech.onrender.com)
+
+| Storefront | Admin dashboard | Order tracking |
+| --- | --- | --- |
+| [Open store](https://helidata-tech.onrender.com) | [Open admin](https://helidata-tech.onrender.com/admin/login) — click **Enter demo admin dashboard** | [Track `HD-1005`](https://helidata-tech.onrender.com/track?order=HD-1005) — click the demo chip to auto-fill the contact |
+
+> Hosted on Render's free tier with PostgreSQL on Neon. The first request after inactivity can take 30–60 seconds while the service and database wake up.
+
 ---
 
 ## Quick start
@@ -97,6 +105,22 @@ Notes:
 Sample order numbers for order tracking: `HD-1001` (New), `HD-1003` (Processing), `HD-1005` (Shipped), `HD-1007` (Delivered), `HD-1010` (Cancelled). Tracking requires the email or phone used on the order — the demo chips fill both fields automatically (fake seeded contacts), or verify manually with `HD-1005` + `mariam.fathy@example.com`.
 
 Active coupons: `WELCOME10` (10% off over $50, max $25), `TECH15` (15% off over $120, max $40). Expired sample: `AUDIO20`. Paused sample: `FLAT10`.
+
+---
+
+## Screenshots
+
+| Storefront (EN) | Catalog |
+| --- | --- |
+| ![Home page](docs/screenshots/home.png) | ![Shop page](docs/screenshots/shop.png) |
+
+| Product variants | Merchant dashboard |
+| --- | --- |
+| ![Product page](docs/screenshots/product.png) | ![Admin dashboard](docs/screenshots/admin-dashboard.png) |
+
+| Orders management | Admin in Arabic (RTL) |
+| --- | --- |
+| ![Admin orders](docs/screenshots/admin-orders.png) | ![Admin dashboard in Arabic](docs/screenshots/admin-ar.png) |
 
 ---
 
